@@ -25,8 +25,24 @@ class Valyu(Adapter):
         return dedupe(hits, max_results)
 
     def search_cost(self, payload):
-        # The list price applies to returned results before URL deduplication.
-        return sum(isinstance(row, dict) for row in _results(payload)) * self.result_usd
+        # Bill returned web results, including duplicates. None signals an unverifiable count.
+        counts = payload.get("results_by_source", {}) if isinstance(payload, dict) else {}
+        if not isinstance(counts, dict):
+            return None
+        for source, count in counts.items():
+            if type(count) is not int or count < 0 or (source != "web" and count != 0):
+                return None
+
+        rows = _results(payload)
+        web = counts.get("web", 0)
+        if web != len(rows):
+            return None
+        for row in rows:
+            if not isinstance(row, dict) or row.get("source") not in (None, "web"):
+                return None
+            if not isinstance(row.get("url"), str) or not row["url"].strip():
+                return None
+        return web * self.result_usd
 
     def search(self, query, *, max_results=10, live=False, objective=None):
         call = super().search(query, max_results=max_results, live=live, objective=objective)
@@ -39,28 +55,27 @@ class Valyu(Adapter):
             call.error = "Valyu returned an unsuccessful or malformed search response"
         elif data["results"] and not call.hits:
             call.error = "Valyu returned no usable URLs in a nonempty result set"
-        elif not _web_only(data):
-            call.error = "Valyu returned unexpected sources for a web-only search"
+        elif call.cost_usd is None:
+            call.error = "Valyu returned inconsistent source counts or non-web results"
 
         if call.error:
             call.status = "error"
             call.hits, call.cost_usd = [], 0.0
             return call
 
-        # The shared date scan can prefer a generic timestamp over Valyu's publication date.
+        # A later duplicate may supply the only publication date. Prefer it to generic timestamps.
+        dates = {}
+        for row in data["results"]:
+            if day := _day(row.get("publication_date")):
+                dates.setdefault(row["url"].strip(), day)
         for entry in call.hits:
-            if day := _day(entry["metadata"]["publication_date"]):
+            day = dates.get(entry["url"].strip())
+            if day:
                 entry["published"] = day
         return call
-
-
-def _web_only(data):
-    counts = data.get("results_by_source", {})
-    if not isinstance(counts, dict) or any(count for source, count in counts.items() if source != "web"):
-        return False
-    return all(row.get("source") in (None, "web") for row in data["results"] if isinstance(row, dict))
 
 
 def _results(payload):
     rows = payload.get("results") if isinstance(payload, dict) else None
     return rows if isinstance(rows, list) else []
+
