@@ -81,7 +81,7 @@ def test_content_dates_and_cost_before_deduplication(reply):
      "results": [{"url": "https://example.org", "source": "valyu/valyu-arxiv"}]},
     {"success": True, "results": [{"url": "https://example.org"}]},
     {"success": True, "results": [{"url": "https://example.org"}, {}], "results_by_source": {"web": 1}},
-    {"success": True, "results": [{"url": "https://example.org"}, {}], "results_by_source": {"web": 2}},
+    
 ])
 def test_invalid_reply(reply, payload):
     reply(payload)
@@ -137,3 +137,51 @@ def test_default_result_budget(reply):
     call = adapters.search("valyu_web", "earnings")
     assert sent[0]["json"]["max_num_results"] == len(call.hits) == 10
     assert call.cost_usd == pytest.approx(0.00625)
+
+@pytest.mark.parametrize("live", [False, True])
+@pytest.mark.parametrize("bad_row", [
+    None,
+    {},
+    {"url": None},
+    {"url": ""},
+    {"url": "   "},
+    {"url": None, "publication_date": "2026-12-01"},
+    "invalid result",
+])
+def test_malformed_row_preserves_valid_hits_and_cost(reply, bad_row, live):
+    rows = [
+        {
+            "url": f"https://example.org/{i}",
+            "source": "web",
+            "content": f"Financial result {i}",
+        }
+        for i in range(9)
+    ]
+    rows.append(bad_row)
+
+    reply({
+        "success": True,
+        "results_by_source": {"web": 10, "proprietary": 0},
+        "results": rows,
+    })
+
+    call = adapters.search("valyu_web", "earnings", live=live)
+
+    assert call.status == "ok"
+    assert len(call.hits) == 9
+    assert call.cost_usd == pytest.approx(0.006250)
+    assert len(call.raw_response["results"]) == 10
+
+
+def test_all_unusable_rows_preserve_verified_cost(reply):
+    reply({
+        "success": True,
+        "results_by_source": {"web": 2, "proprietary": 0},
+        "results": [{"url": None}, {"url": ""}],
+    })
+
+    call = adapters.search("valyu_web", "earnings")
+
+    assert call.status == "error"
+    assert call.hits == []
+    assert call.cost_usd == pytest.approx(0.001250)
