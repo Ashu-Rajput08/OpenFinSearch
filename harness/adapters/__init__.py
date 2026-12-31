@@ -34,7 +34,7 @@ ADAPTERS: dict[str, type[Adapter]] = {
     "exa": Exa, "parallel": Parallel, "you": You, "tavily": Tavily, "nimble": Nimble, "firecrawl": Firecrawl,
     "tako": Tako, "tinyfish": TinyFish, "perplexity": Perplexity, "brave": Brave, "serp": Serp, "keenable": Keenable,
     "epochal": Epochal,
-     "valyu": Valyu,
+    "valyu": Valyu,
 }
 
 REGISTRY: dict[str, Adapter] = {}
