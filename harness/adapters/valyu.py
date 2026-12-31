@@ -65,7 +65,7 @@ class Valyu(Adapter):
 
         # Filter unusable rows without modifying the raw response or billed count.
         data = {
-           **data,
+            **data,
             "results": [
                 row for row in data["results"]
                 if isinstance(row, dict)
