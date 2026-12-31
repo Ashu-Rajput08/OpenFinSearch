@@ -25,7 +25,7 @@ class Valyu(Adapter):
         return dedupe(hits, max_results)
 
     def search_cost(self, payload):
-        # Bill returned web results, including duplicates. None signals an unverifiable count.
+        # Bill all verified web results before filtering and deduplication.
         counts = payload.get("results_by_source", {}) if isinstance(payload, dict) else {}
         if not isinstance(counts, dict):
             return None
@@ -38,9 +38,7 @@ class Valyu(Adapter):
         if web != len(rows):
             return None
         for row in rows:
-            if not isinstance(row, dict) or row.get("source") not in (None, "web"):
-                return None
-            if not isinstance(row.get("url"), str) or not row["url"].strip():
+            if isinstance(row, dict) and row.get("source") not in (None, "web"):
                 return None
         return web * self.result_usd
 
@@ -53,15 +51,28 @@ class Valyu(Adapter):
         if (not isinstance(data, dict) or data.get("success") is not True
                 or not isinstance(data.get("results"), list)):
             call.error = "Valyu returned an unsuccessful or malformed search response"
-        elif data["results"] and not call.hits:
-            call.error = "Valyu returned no usable URLs in a nonempty result set"
         elif call.cost_usd is None:
             call.error = "Valyu returned inconsistent source counts or non-web results"
+        elif data["results"] and not call.hits:
+            call.status = "error"
+            call.error = "Valyu returned no usable URLs in a nonempty result set"
+            return call
 
         if call.error:
             call.status = "error"
             call.hits, call.cost_usd = [], 0.0
             return call
+
+        # Filter unusable rows without modifying the raw response or billed count.
+        data = {
+           **data,
+            "results": [
+                row for row in data["results"]
+                if isinstance(row, dict)
+                and isinstance(row.get("url"), str)
+                and row["url"].strip()
+            ],
+        }
 
         # A later duplicate may supply the only publication date. Prefer it to generic timestamps.
         dates = {}
